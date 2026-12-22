@@ -1,0 +1,18 @@
+#!/usr/bin/python3
+"""Private Aban provider exclusively for the disabled Telegram bot."""
+import os,sys,pathlib,stat
+D=pathlib.Path('/root/.config/claude-aban-bot')
+KEY=pathlib.Path('/root/.config/claude-noqte-2.1.327/api-key')
+BIN=pathlib.Path('/opt/shahrzad-devops/tools/claude-code-candidates/2.1.327-linux-x64/claude')
+for p in (KEY,D/'models.env',D/'settings.json'):
+ s=p.lstat()
+ if p.is_symlink() or not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or s.st_mode&0o077:raise SystemExit('Private Aban configuration invalid')
+e={k:v for k,v in os.environ.items() if not k.startswith(('ANTHROPIC_','CLAUDE_CODE_USE_','CLAUDE_OR_')) and k not in ('CLAUDE_CODE_OAUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR','CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR')}
+for line in (D/'models.env').read_text().splitlines():
+ k,v=line.split('=',1);e[k]=v
+if e.get('ANTHROPIC_BASE_URL') not in ('https://api.noqte.ai','https://api.aban.ai'):raise SystemExit('Unapproved Aban endpoint')
+e['ANTHROPIC_API_KEY']=KEY.read_text().strip()
+e['CLAUDE_CONFIG_DIR']=str(D/'cli')
+e['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC']='1'
+e['DISABLE_AUTOUPDATER']='1'
+os.execve(str(BIN),[str(BIN),'--settings',str(D/'settings.json'),*sys.argv[1:]],e)

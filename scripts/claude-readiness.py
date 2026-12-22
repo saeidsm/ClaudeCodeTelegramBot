@@ -101,6 +101,58 @@ def resolve_local(config, d):
     return LOCAL_WRAPPER
 
 
+ABAN_WRAPPER = '/root/.local/bin/claude-aban-bot'
+ABAN_ENV = '/root/.config/claude-aban-bot/models.env'
+ABAN_SETTINGS = '/root/.config/claude-aban-bot/settings.json'
+ABAN_KEY = '/root/.config/claude-noqte-2.1.327/api-key'
+ABAN_SHA = 'cf8e747a3646c66b65d473a6dffe49dc97f6fae7a44719633c587e508648ef0f'
+ABAN_ENDPOINTS = {'https://api.noqte.ai', 'https://api.aban.ai'}
+ABAN_MODELS = {'claude-sonnet-5-5','claude-opus-5-5','claude-haiku-4-5','claude-haiku-5-5','claude-fable-5.2','fable-5.1'}
+ABAN_MODEL_KEYS = {'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL','ANTHROPIC_DEFAULT_FABLE_MODEL'}
+
+
+def verify_aban_catalog(endpoint, token, models):
+    if endpoint not in ABAN_ENDPOINTS:
+        raise ValueError('aban_gateway_unapproved')
+    request = urllib.request.Request(endpoint + '/v1/models', headers={'x-api-key': token,'anthropic-version':'2023-06-01'})
+    with urllib.request.build_opener(NoRedirect).open(request,timeout=15) as response:
+        if response.status != 200:
+            raise ValueError('aban_catalog_status')
+        raw = response.read(1048577)
+    if len(raw)>1048576:
+        raise ValueError('aban_catalog_too_large')
+    rows = json.loads(raw).get('data')
+    if not isinstance(rows,list) or not set(models) <= {row.get('id') for row in rows if isinstance(row,dict)}:
+        raise ValueError('aban_model_unavailable')
+
+
+def resolve_aban(config, d):
+    if d.get('executable') != ABAN_WRAPPER or d.get('env_file') != ABAN_ENV:
+        raise ValueError('unreviewed_aban_gateway')
+    config_bytes,_ = trusted_read(config)
+    if json.loads(config_bytes) != d:
+        raise ValueError('aban_config_changed')
+    wrapper,_ = trusted_read(ABAN_WRAPPER)
+    if hashlib.sha256(wrapper).hexdigest() != ABAN_SHA:
+        raise ValueError('aban_wrapper_changed')
+    env_bytes,_ = trusted_read(ABAN_ENV, private=True)
+    values = dotenv_values(stream=io.StringIO(env_bytes.decode()),interpolate=False)
+    if set(values) != ABAN_MODEL_KEYS | {'ANTHROPIC_BASE_URL','CLAUDE_CODE_AUTO_COMPACT_WINDOW'}:
+        raise ValueError('aban_environment_contract')
+    if values.get('ANTHROPIC_BASE_URL') not in ABAN_ENDPOINTS or values.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW') != '433000' or not {values[k] for k in ABAN_MODEL_KEYS} <= ABAN_MODELS:
+        raise ValueError('aban_environment_invalid')
+    settings_bytes,_ = trusted_read(ABAN_SETTINGS, private=True)
+    settings = json.loads(settings_bytes).get('env',{})
+    if any(settings.get(k)!=v for k,v in values.items()):
+        raise ValueError('aban_settings_mismatch')
+    key_bytes,_ = trusted_read(ABAN_KEY, private=True)
+    token = key_bytes.decode().strip()
+    if not 20<=len(token)<=4096 or any(c.isspace() for c in token):
+        raise ValueError('aban_credential_invalid')
+    verify_aban_catalog(values['ANTHROPIC_BASE_URL'],token,[values[k] for k in ABAN_MODEL_KEYS])
+    return ABAN_WRAPPER
+
+
 def resolve(configs, service_path, verify=verify_key):
     config = Path(configs) / 'claude-code.json'
     if not config.exists():
@@ -111,6 +163,8 @@ def resolve(configs, service_path, verify=verify_key):
     d = json.loads(config.read_text())
     if d.get('provider') == 'chatgpt-local':
         return resolve_local(config, d)
+    if d.get('provider') == 'aban':
+        return resolve_aban(config, d)
     if d.get('provider') != 'openrouter' or d.get('executable') != WRAPPER or d.get('env_file') != ENV_FILE:
         raise ValueError('unreviewed_gateway')
     wrapper = Path(WRAPPER)
